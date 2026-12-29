@@ -1,94 +1,75 @@
-"""Mini IDS logging utilities with MITRE ATT&CK enrichment.
+"""Writes alerts and packets to the terminal and to files in the log folder."""
 
-This module keeps the original logging behaviour (text alert file + packet CSV)
-but enriches human-readable alerts with MITRE mappings when available and also
-writes a machine-readable JSON-lines mapping file for downstream processing.
+from __future__ import annotations
 
-We keep the public function `log_alert(text: str)` and its behaviour so the
-existing detection workflow does not need to change.
-"""
-import os
 import csv
-from datetime import datetime
-from typing import Dict
-from .config import LOG_DIR, TEXT_LOG, CSV_LOG
+import json
+import sys
+from dataclasses import asdict, astuple, fields
+from datetime import datetime, timezone
+from pathlib import Path
 
-# Try to import the MITRE mapper. It lives under `src.mitre_mapper` per project
-# structure. If the import fails, we simply disable MITRE enrichment to avoid
-# breaking the IDS.
-try:
-    from src import mitre_mapper  # type: ignore
-    _MITRE_AVAILABLE = True
-except Exception:
-    mitre_mapper = None  # type: ignore
-    _MITRE_AVAILABLE = False
+from . import mitre
+from .events import Alert, PacketEvent
+
+COLORS = {"HIGH": "\033[31m", "MEDIUM": "\033[33m", "LOW": "\033[36m"}
+RESET = "\033[0m"
 
 
-def ensure_log_dir():
-    if not os.path.exists(LOG_DIR):
-        os.makedirs(LOG_DIR)
+def _utc(timestamp: float) -> datetime:
+    return datetime.fromtimestamp(timestamp, timezone.utc)
 
 
-def log_alert(text: str):
-    """Append a human-readable alert to the text log with timestamp.
-
-    When a MITRE mapping is available, append a short MITRE summary to the
-    logged line and write a JSON-lines record for machine processing.
-    """
-    ensure_log_dir()
-    ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S.%f UTC")
-
-    mitre_summary = ""
-    if _MITRE_AVAILABLE and mitre_mapper:
-        try:
-            mapping = mitre_mapper.annotate_alert(text)
-            mitre_summary = " | " + mapping.get("summary", "")
-            # write machine-readable record alongside the text log
-            mitre_mapper.write_mapping_json(mapping)
-        except Exception:
-            # Don't let mapping failures prevent alert logging
-            mitre_summary = ""
-
-    line = f"[{ts}] ALERT: {text}{mitre_summary}\n"
-    print(line.strip())
-    with open(TEXT_LOG, "a", encoding="utf-8") as f:
-        f.write(line)
+def _printable(text: str) -> str:
+    """Escape control characters, since usernames in log files are untrusted."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
 
 
-def init_csv():
-    """Create CSV with header if it does not exist."""
-    ensure_log_dir()
-    if not os.path.exists(CSV_LOG):
-        with open(CSV_LOG, "w", newline='', encoding='utf-8') as f:
-            writer = csv.writer(f)
-            writer.writerow([
-                "timestamp_utc",
-                "src_ip",
-                "dst_ip",
-                "protocol",
-                "src_port",
-                "dst_port",
-                "packet_size",
-                "flags",
-                "connection_info",
-                "info",
-            ])
+def format_alert(alert: Alert) -> str:
+    line = (
+        f"{_utc(alert.timestamp):%Y-%m-%d %H:%M:%S} [{alert.severity}] "
+        f"{alert.attack}: {_printable(alert.description)}"
+    )
+    technique = mitre.lookup(alert.attack)
+    return f"{line} [MITRE {technique.id} {technique.name}]" if technique else line
 
 
-def log_packet_csv(record: Dict):
-    """Append a packet record (dict) to CSV."""
-    init_csv()
-    with open(CSV_LOG, "a", newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
-        writer.writerow([
-            record.get("timestamp_utc", ""),
-            record.get("src_ip", ""),
-            record.get("dst_ip", ""),
-            record.get("protocol", record.get("proto", "")),
-            record.get("src_port", record.get("sport", "")),
-            record.get("dst_port", record.get("dport", "")),
-            record.get("packet_size", record.get("len", "")),
-            record.get("flags", ""),
-            record.get("connection_info", ""),
-            record.get("info", record.get("raw_summary", "")),
-        ])
+class EventLogger:
+    """Appends to alerts.log (text), alerts.jsonl (JSON) and packets.csv."""
+
+    def __init__(self, log_dir: str | Path):
+        log_dir = Path(log_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        # buffering=1 writes each alert to disk immediately
+        self._text = open(log_dir / "alerts.log", "a", encoding="utf-8", buffering=1)
+        self._json = open(log_dir / "alerts.jsonl", "a", encoding="utf-8", buffering=1)
+        self._csv_file = open(log_dir / "packets.csv", "a", encoding="utf-8", newline="")
+        self._csv = csv.writer(self._csv_file)
+        if self._csv_file.tell() == 0:
+            self._csv.writerow(f.name for f in fields(PacketEvent))
+
+    def alert(self, alert: Alert) -> None:
+        line = format_alert(alert)
+        self._text.write(line + "\n")
+        if sys.stdout.isatty():
+            line = f"{COLORS[alert.severity]}{line}{RESET}"
+        print(line, flush=True)
+
+        technique = mitre.lookup(alert.attack)
+        record = asdict(alert)
+        record["timestamp"] = _utc(alert.timestamp).isoformat()
+        record["mitre"] = technique._asdict() if technique else None
+        self._json.write(json.dumps(record) + "\n")
+
+    def packet(self, event: PacketEvent) -> None:
+        self._csv.writerow(astuple(event))
+
+    def close(self) -> None:
+        for f in (self._text, self._json, self._csv_file):
+            f.close()
+
+    def __enter__(self) -> EventLogger:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()

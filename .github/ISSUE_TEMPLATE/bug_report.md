@@ -38,7 +38,6 @@ Paste full error trace here
 Any additional information or screenshots?
 
 ## ✅ Checklist
-- [ ] I'm running as root/admin (`sudo`)
-- [ ] I've checked the [TROUBLESHOOTING.md](../TROUBLESHOOTING.md)
+- [ ] For live capture, I'm running as root/admin (`sudo`)
 - [ ] I've verified the network interface exists (`ip a`)
-- [ ] Dependencies are installed (`sudo pip3 install -r requirements.txt`)
+- [ ] Dependencies are installed (`pip install -r requirements.txt`)

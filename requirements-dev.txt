@@ -1,3 +1,7 @@
-# Development requirements
-
+-r requirements.txt
 pytest
+
+# For notebooks/
+jupyter
+matplotlib
+pandas

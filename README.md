@@ -1,258 +1,129 @@
-# Mini IDS — Lightweight Network Intrusion Detection System
+# Mini IDS
 
-[![Python 3.6+](https://img.shields.io/badge/python-3.6%2B-blue)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Scapy](https://img.shields.io/badge/Scapy-2.4%2B-green)](https://scapy.readthedocs.io/)
-[![Platform: Linux](https://img.shields.io/badge/platform-Linux%2FKali-red)](https://www.kali.org/)
-[![Status: Stable](https://img.shields.io/badge/status-stable-brightgreen)](https://github.com)
+[![Tests](https://github.com/Nirjas666/MINI-IDS/actions/workflows/tests.yml/badge.svg)](https://github.com/Nirjas666/MINI-IDS/actions/workflows/tests.yml)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A **lightweight, modular Intrusion Detection System (IDS)** built with Python and Scapy for educational purposes. Captures live network traffic and detects common cyberattacks using threshold-based detection logic.
+A small network intrusion detection system written in Python with [Scapy](https://scapy.net).
+It watches live traffic or a saved capture, spots common attacks, and labels each alert
+with its [MITRE ATT&CK](https://attack.mitre.org) technique where one applies.
 
-## 🎯 Features
+I built it to learn how attacks look at the packet level and how an IDS tells them apart from normal traffic.
 
-- ✅ **Live packet capture** using Scapy (TCP/UDP/ICMP)
-- ✅ **Port scan detection** (many distinct destination ports)
-- ✅ **SYN flood detection** (many SYN packets without ACKs)
-- ✅ **ICMP flood detection** (ping floods)
-- ✅ **Suspicious IP activity** detection (anomalous packet rates)
-- ✅ **Global packet rate anomaly** detection
-- ✅ **Real-time alerts** to terminal + persistent logs
-- ✅ **CSV export** for visualization and analysis
-- ✅ **Modular design** with pluggable detectors
-- ✅ **Threshold-based** logic (easy to customize)
+![Packets per second in the demo capture, with a label where each attack was detected](docs/demo-traffic.png)
 
-## 📋 Table of Contents
+## What it detects
 
-- [Quick Start](#-quick-start)
-- [Installation](#-installation)
-- [Usage](#-usage)
-- [Project Structure](#-project-structure)
-- [Detection Methods](#-detection-methods)
-- [Configuration](#-configuration)
-- [Troubleshooting](#-troubleshooting)
-- [Testing](#-testing)
-- [License](#-license)
+| Attack | How it is detected | MITRE ATT&CK |
+|---|---|---|
+| Port scan | One source probes 20 or more ports on a host (SYN, FIN, NULL, XMAS and UDP scans) | T1046 |
+| SYN flood | One service receives 100 or more SYNs, even from spoofed addresses | T1499.001 |
+| ICMP flood | One source sends 50 or more pings to a host | T1498.001 |
+| SSH brute force | 5 or more failed logins from one IP within 60 seconds, read from `auth.log` | T1110 |
+| Blocklisted IP | Any traffic to or from an address in `feeds/blocklist.txt` | – |
+| High traffic | Unusual packet volume from one host or the whole network | – |
 
-## ⚡ Quick Start
+Network detectors use a 10-second sliding window. All thresholds are in [`mini_ids/config.py`](mini_ids/config.py).
+
+## Try it
+
+The demo uses a generated capture, so it needs no root access and sends nothing over the network.
 
 ```bash
-# Clone and install
-git clone https://github.com/yourusername/Mini-IDS.git
-cd Mini-IDS
-sudo pip3 install -r requirements.txt
-
-# Run the IDS
-sudo python3 run_ids.py eth0
-
-# In another terminal, generate traffic
-sudo ping -f -c 100 127.0.0.1
-
-# See alerts in the first terminal!
+git clone https://github.com/Nirjas666/MINI-IDS.git
+cd MINI-IDS
+pip install -r requirements.txt
+python3 run_ids.py --pcap examples/demo.pcap
 ```
 
-## 📦 Installation
+```text
+Reading examples/demo.pcap
+2026-01-01 12:00:10 [MEDIUM] Port Scan: 192.168.1.66 probed 20 ports on 192.168.1.10 within 10s [MITRE T1046 Network Service Discovery]
+2026-01-01 12:00:25 [HIGH] SYN Flood: 192.168.1.10:80 received 100 SYNs within 10s (latest from 198.51.100.66) [MITRE T1499.001 OS Exhaustion Flood]
+2026-01-01 12:00:40 [HIGH] ICMP Flood: 192.168.1.66 sent 50 pings to 192.168.1.10 within 10s [MITRE T1498.001 Direct Network Flood]
+2026-01-01 12:00:52 [HIGH] Blocklisted IP: traffic between 192.168.1.20 and 203.0.113.66: 203.0.113.66 is on the blocklist
 
-### Prerequisites
-
-**Windows Host (for development):**
-
-- VMware Workstation (or Player) installed and working; alternatively any hypervisor that supports network bridging.
-- Npcap installed if you plan to capture on Windows host.
-- Wireshark installed on host for verifying captures (optional).
-
-**Kali VM (recommended - where you run the IDS):**
-
-- Start Kali VM in VMware Workstation (or your chosen hypervisor).
-- Install Python 3 and pip (usually present):
-  ```bash
-  sudo apt update && sudo apt install -y python3 python3-pip
-  ```
-- Install Scapy:
-  ```bash
-  sudo pip3 install scapy
-  ```
-- Run the IDS as root:
-  ```bash
-  sudo python3 run_ids.py
-  ```
-
-## 🖥️ System Architecture
-
-```
-Network Traffic (Ethernet)
-        ↓
-    Scapy Sniffer
-        ↓
-    ┌───────────────────────────────┐
-    │   Packet Handler              │
-    │   - Parse TCP/UDP/ICMP        │
-    │   - Update counters           │
-    └───────────────────────────────┘
-        ↓
-    ┌───────────────────────────────┐
-    │   Detection Engines           │
-    │   - Port scan                 │
-    │   - SYN flood                 │
-    │   - ICMP flood                │
-    │   - Suspicious IPs            │
-    │   - Global rate anomaly       │
-    └───────────────────────────────┘
-        ↓
-    ┌───────────────────────────────┐
-    │   Logging & Alerting          │
-    │   - logs/ids_alerts.txt       │
-    │   - logs/ids_packets.csv      │
-    │   - Terminal output           │
-    └───────────────────────────────┘
+1319 packets analysed, 4 alerts
 ```
 
-## 📁 Project Structure
+## Usage
 
-```
-Mini IDS/
-├── run_ids.py                    # Entry point (run this!)
-├── diagnose.py                   # Diagnostic tool
-├── requirements.txt              # Dependencies
-├── setup.py                      # Installation script
-├── LICENSE                       # MIT License
-├── .gitignore                    # Git ignore file
-├── README.md                     # This file
-└── mini_ids/                     # Main package
-    ├── __init__.py               # Package marker
-    ├── config.py                 # Thresholds & settings
-    ├── ids.py                    # Main sniffer engine
-    ├── detectors.py              # Detection functions
-    ├── logger.py                 # Logging utilities
-    └── ids_visualization.ipynb   # Jupyter notebook for analysis
-```
-
-## 🔍 Detection Methods
-
-### Port Scan Detection
-Detects when a single source IP probes too many distinct destination ports within a time window.
-### SYN Flood Detection
-Detects when a single source sends many SYN packets (connection initiation) without ACKs, indicating a flood attack.
-
-### ICMP Flood Detection
-Detects when a single source sends many ICMP echo requests (ping) within a time window.
-
-### Suspicious IP Activity Detection
-Detects when a single source sends many total packets across all protocols within a time window.
-
-### Global Packet Rate Anomaly
-Detects when the overall network packet rate exceeds the configured threshold.
-
----
-
-## ⚙️ Configuration
-
-Edit `mini_ids/config.py` to adjust detection thresholds:
-
-```python
-TIME_WINDOW = 10                    # Sliding window (seconds)
-PORT_SCAN_PORT_COUNT = 10           # Distinct ports → port scan alert
-SYN_FLOOD_COUNT = 50                # SYN packets → SYN flood alert
-ICMP_FLOOD_COUNT = 50               # ICMP packets → ICMP flood alert
-SUSPICIOUS_REQ_COUNT = 100          # Total packets → suspicious alert
-GLOBAL_PKT_RATE_PER_SEC = 500       # Packets/sec → rate anomaly
-```
-
-### Network configuration
-
-1. Start the IDS in the Kali VM.
-2. On the Kali VM (or host if bridged and capturing host traffic), open Wireshark and select the same interface used by Scapy.
-3. Start a capture in Wireshark. Trigger a sample attack (see below). You should see packets (SYN, ICMP, etc.).
-4. Use Wireshark filters to verify specific traffic: `tcp.flags.syn==1 && tcp.flags.ack==0` (SYNs), `icmp` (ICMP packets), or `ip.src == x.x.x.x` to focus on a source IP.
-
-Sample attack simulation commands (run from Kali VM against a target IP)
------------------------------------------------------------------------
-
-### Port Scan
 ```bash
-nmap -sS -p1-2000 TARGET_IP
+sudo python3 run_ids.py eth0                          # watch live traffic (Ctrl+C to stop)
+python3 run_ids.py --pcap capture.pcap                # analyse a saved capture
+python3 run_ids.py --auth-log examples/auth.log       # look for SSH brute force
+python3 run_ids.py --list-interfaces                  # find your interface name
 ```
 
-### SYN Flood
+Live capture needs root on Linux, or Administrator and [Npcap](https://npcap.com) on Windows.
+If you installed Scapy in a virtual environment, use `sudo venv/bin/python run_ids.py eth0`.
+
+To test live detection, run these from another machine or VM **that you own**:
+
 ```bash
-sudo hping3 -S --flood -V -p 80 TARGET_IP
+sudo nmap -sS -p1-1000 TARGET_IP            # port scan
+sudo hping3 -S --flood -p 80 TARGET_IP      # SYN flood
+sudo ping -f -c 1000 TARGET_IP              # ICMP flood
 ```
 
-### ICMP Flood (Ping Flood)
+Results are saved in `logs/`:
+
+| File | Contents |
+|---|---|
+| `alerts.log` | Alerts as readable text |
+| `alerts.jsonl` | Alerts as JSON, for use in other tools |
+| `packets.csv` | One row per packet, used by the [analysis notebook](notebooks/traffic_analysis.ipynb) |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Live traffic or pcap] --> B[Packet parser]
+    C[auth.log] --> D[Log parser]
+    B --> E[Detection engine]
+    D --> E
+    E --> F[Alerts with MITRE labels]
+    B --> G[packets.csv]
+```
+
+Each detector is a small class with one `handle(event)` method, so adding a new attack means adding one class.
+The engine passes every event to the detectors and suppresses repeats, so an ongoing attack does not flood the log.
+
+```text
+mini_ids/
+├── cli.py         command line options
+├── events.py      turns raw packets into simple records
+├── authlog.py     reads failed logins from auth.log
+├── windows.py     sliding-window counters
+├── detectors.py   one class per attack
+├── engine.py      runs detectors, suppresses repeats
+├── mitre.py       MITRE ATT&CK mapping
+├── logger.py      terminal, text, JSON and CSV output
+└── config.py      thresholds
+```
+
+Two design choices that reduce false alarms and missed attacks:
+
+- **Replies are not counted as probes.** A busy server sends to many client ports, which looks like a port scan if you only count ports.
+- **SYN floods are counted per target, not per source.** Attackers often spoof a new source address for every packet, so counting by source would miss them.
+
+## Tests
+
 ```bash
-sudo ping -f -c 10000 TARGET_IP
+pip install pytest
+pytest
 ```
 
-### UDP Flood
-```bash
-python3 -c "import socket,sys
-s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-for i in range(10000): s.sendto(b'A'*1024,('TARGET_IP', 53))"
-```
+The tests cover each detector, the parsers, and full runs on the demo files. GitHub Actions runs them on every pull request.
 
----
+## Limitations
 
-## 📊 Output Files
+- Detection is based on fixed thresholds, so slow scans can go unnoticed and busy networks need tuning.
+- Python and Scapy cannot keep up with high-speed links. This is a learning project, not a replacement for Snort or Suricata.
+- It raises alerts but does not block traffic.
 
-### `logs/ids_alerts.txt` (Human-Readable)
-```
-[2026-03-10 10:23:15.123456 UTC] ALERT: ICMP flood suspected from 127.0.0.1: 120 ICMP packets in monitoring window
-[2026-03-10 10:23:20.456789 UTC] ALERT: Port scan detected from 192.168.1.100: probed 25 distinct ports
-```
+Only monitor and test networks you own or have permission to use.
 
-### `logs/ids_packets.csv` (For Analysis)
-```
-timestamp_utc,src_ip,dst_ip,proto,sport,dport,len,info
-2026-03-10T10:23:15.123456,127.0.0.1,127.0.0.1,ICMP,,,84,127.0.0.1 -> 127.0.0.1 ICMP type=8 code=0
-2026-03-10T10:23:15.124567,192.168.1.100,10.0.0.1,TCP,54321,80,60,192.168.1.100:54321 -> 10.0.0.1:80 Flags=S
-```
+## License
 
----
-
-## 🐛 Troubleshooting
-
-**No alerts appearing?**
-
-1. Run `sudo python3 diagnose.py` to check if traffic is flowing.
-2. Verify you're using the correct interface: `ip a`
-3. Check thresholds in `mini_ids/config.py` (may be too high).
-4. Tail the alert log: `tail -f logs/ids_alerts.txt`
-
-**"PermissionError: script requires root privileges"**
-
-Run with `sudo`:
-```bash
-sudo python3 run_ids.py eth0
-```
-
-**"No interface named 'eth0' found"**
-
-Find the correct interface:
-```bash
-ip a
-# Look for an interface with an IP address (eth0, ens33, wlan0, etc.)
-```
-
-For more help, see this README section above.
-
----
-
-## 💡 Use Cases
-
-- **Educational**: Learn how IDS works
-- **Lab environment**: Test attack detection
-- **Network monitoring**: Monitor your personal lab network
-- **Security research**: Baseline for custom detection rules
-
----
-
-## 📚 Testing methodology
-
-1. Start IDS in Kali as root.
-2. Launch a Wireshark capture for verification.
-3. From a second terminal (or another machine), run the sample attack commands targeted at the host/VM.
-4. Observe alerts printed in the IDS terminal and check `logs/ids_alerts.txt` and `logs/ids_packets.csv` for recorded evidence.
-
----
-
-
-
+[MIT](LICENSE)
