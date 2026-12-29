@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mini-ids"
+description = "A small network intrusion detection system built with Python and Scapy"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["scapy>=2.5"]
+dynamic = ["version"]
+
+[project.scripts]
+mini-ids = "mini_ids.cli:main"
+
+[tool.setuptools]
+packages = ["mini_ids"]
+
+[tool.setuptools.dynamic]
+version = { attr = "mini_ids.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
